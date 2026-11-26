@@ -43,6 +43,7 @@ struct gc_heap {
   pthread_cond_t collector_cond;
   pthread_cond_t mutator_cond;
   size_t size;
+  size_t maximum_size; // or 0 if unbounded
   size_t total_allocated_bytes_at_last_gc;
   size_t size_at_last_gc;
   int collecting;
@@ -563,6 +564,8 @@ pause_mutator_for_collection(struct gc_heap *heap, struct gc_mutator *mut) {
 
 static void
 resize_heap(struct gc_heap *heap, size_t new_size) {
+  if (heap->maximum_size && new_size > heap->maximum_size)
+    new_size = heap->maximum_size;
   if (new_size == heap->size)
     return;
   DEBUG("------ resizing heap\n");
@@ -1329,6 +1332,7 @@ heap_init(struct gc_heap *heap, const struct gc_options *options) {
   pthread_cond_init(&heap->mutator_cond, NULL);
   pthread_cond_init(&heap->collector_cond, NULL);
   heap->size = heap->size_at_last_gc = options->common.heap_size;
+  heap->maximum_size = options->common.maximum_heap_size;
 
   if (!gc_tracer_init(&heap->tracer, heap, options->common.parallelism))
     GC_CRASH();
