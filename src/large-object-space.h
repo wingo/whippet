@@ -224,12 +224,6 @@ large_object_space_contains(struct large_object_space *space,
                                   LARGE_OBJECT_TAG_START);
 }
 
-static inline int
-large_object_space_contains_with_lock(struct large_object_space *space,
-                                      struct gc_ref ref) {
-  return large_object_space_contains(space, ref);
-}
-
 // The first page of the object containing ADDR, or LARGE_OBJECT_NO_PAGE.
 static inline size_t
 large_object_space_object_page(struct large_object_space *space,
@@ -326,13 +320,6 @@ large_object_space_is_marked(struct large_object_space *space,
   size_t page = large_object_space_page(space, gc_ref_value(ref));
   uint8_t entry = large_object_space_entry(space, page);
   return (entry & LARGE_OBJECT_MARK_MASK) == space->marked;
-}
-
-static int
-large_object_space_is_survivor(struct large_object_space *space,
-                               struct gc_ref ref) {
-  GC_ASSERT(large_object_space_contains(space, ref));
-  return large_object_space_is_marked(space, ref);
 }
 
 static int

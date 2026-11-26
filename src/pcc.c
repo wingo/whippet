@@ -432,7 +432,7 @@ static inline int do_trace(struct gc_heap *heap, struct gc_edge edge,
   }
 
   // Fall through for objects in large or extern spaces.
-  if (large_object_space_contains_with_lock(heap_large_object_space(heap), ref))
+  if (large_object_space_contains(heap_large_object_space(heap), ref))
     return large_object_space_mark(heap_large_object_space(heap), ref);
   else
     return gc_extern_space_visit(heap_extern_space(heap), ref);
@@ -471,7 +471,7 @@ int gc_visit_ephemeron_key(struct gc_edge edge, struct gc_heap *heap) {
       return copy_space_forward_if_traced(heap_mono_space(heap), edge, ref);
   }
 
-  if (large_object_space_contains_with_lock(heap_large_object_space(heap), ref))
+  if (large_object_space_contains(heap_large_object_space(heap), ref))
     return large_object_space_is_marked(heap_large_object_space(heap), ref);
 
   // Assume it is in the extern space.
@@ -1066,10 +1066,7 @@ int gc_object_is_old_generation_slow(struct gc_mutator *mut,
     return 1;
 
   struct large_object_space *lospace = heap_large_object_space(heap);
-  if (large_object_space_contains(lospace, obj))
-    return large_object_space_is_survivor(lospace, obj);
-
-  return 0;
+  return large_object_space_is_marked(lospace, obj);
 }
 
 void gc_write_barrier_slow(struct gc_mutator *mut, struct gc_ref obj,
