@@ -2209,7 +2209,8 @@ static int
 nofl_space_init(struct nofl_space *space, size_t size, size_t maximum_size,
                 int atomic, double promotion_threshold,
                 struct gc_background_thread *thread) {
-  size = align_up(size, NOFL_BLOCK_SIZE);
+  // Blocks that would only partly fit in SIZE stay unavailable.
+  size = align_down(size, NOFL_BLOCK_SIZE);
   size_t reserved = align_up(size, NOFL_SLAB_SIZE);
   size_t nslabs = reserved / NOFL_SLAB_SIZE;
 
