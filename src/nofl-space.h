@@ -2130,12 +2130,10 @@ nofl_space_expand(struct nofl_space *space, size_t bytes) {
   // This is an external interface to an embedding collector that possibly
   // reconfigures the space.  Such reconfiguration calls need to be serialized
   // by the collector, using a lock if necessary.
-  double overhead = ((double)NOFL_META_BLOCKS_PER_SLAB) / NOFL_BLOCKS_PER_SLAB;
   ssize_t shortfall = -nofl_space_maybe_reacquire_memory(space, bytes);
   if (shortfall < NOFL_BLOCK_SIZE)
     return bytes;
-  ssize_t to_acquire = shortfall * (1 + overhead);
-  size_t reserved = align_up(to_acquire, NOFL_SLAB_SIZE);
+  size_t reserved = align_up(shortfall, NOFL_SLAB_SIZE);
   size_t nslabs = reserved / NOFL_SLAB_SIZE;
   struct nofl_slab *slabs = nofl_allocate_slabs(space, nslabs);
   if (!slabs) {
@@ -2146,6 +2144,10 @@ nofl_space_expand(struct nofl_space *space, size_t bytes) {
     return bytes - unmet;
   }
   nofl_space_add_slabs(space, slabs, nslabs);
+  // As at initialization, the size of the space includes the slabs'
+  // metadata.
+  gc_atomic_fetch_add(&space->pending_unavailable_bytes,
+                      nslabs * NOFL_META_BLOCKS_PER_SLAB * NOFL_BLOCK_SIZE);
 
   // Space reconfiguration calls are serialized, but mutators may be running.
   // Atomically update the block lists.
