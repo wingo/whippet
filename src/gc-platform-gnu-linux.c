@@ -217,6 +217,16 @@ int gc_platform_populate_memory(void *ptr, size_t size) {
   return 0;
 }
 
+int gc_platform_decommit_memory(void *ptr, size_t size) {
+  GC_ASSERT_EQ((uintptr_t)ptr, align_down((uintptr_t)ptr, getpagesize()));
+  GC_ASSERT_EQ(size, align_down(size, getpagesize()));
+  if (mmap(ptr, size, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED, -1, 0)
+      != MAP_FAILED)
+    return 1;
+  perror("failed to decommit memory");
+  return 0;
+}
+
 int gc_platform_discard_memory(void *ptr, size_t size) {
   GC_ASSERT_EQ((uintptr_t)ptr, align_down((uintptr_t)ptr, getpagesize()));
   GC_ASSERT_EQ(size, align_down(size, getpagesize()));

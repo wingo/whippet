@@ -1098,10 +1098,10 @@ allocate_large(struct gc_mutator *mut, size_t size,
   gc_atomic_fetch_add(&heap->large_object_pages, npages);
 
   void *ret = large_object_space_alloc(lospace, npages, kind);
-
   if (!ret) {
-    perror("weird: we have the space but mmap didn't work");
-    GC_CRASH();
+    gc_atomic_fetch_sub(&heap->large_object_pages, npages);
+    nofl_space_maybe_reacquire_memory(nofl_space, bytes);
+    return heap->allocation_failure(heap, size);
   }
 
   return ret;
@@ -1429,6 +1429,9 @@ gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
   }
   
   if (!large_object_space_init(heap_large_object_space(*heap), *heap,
+                               (options->common.maximum_heap_size
+                                ? options->common.maximum_heap_size
+                                : options->common.heap_size),
                                (*heap)->background_thread))
     GC_CRASH();
 

@@ -520,11 +520,8 @@ static void* allocate_large(struct gc_mutator *mut, size_t size) {
     return heap->allocation_failure(heap, size);
 
   void *ret = large_object_space_alloc(space, npages, GC_TRACE_PRECISELY);
-
-  if (!ret) {
-    perror("weird: we have the space but mmap didn't work");
-    GC_CRASH();
-  }
+  if (!ret)
+    return heap->allocation_failure(heap, size);
 
   return ret;
 }
@@ -748,7 +745,11 @@ int gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
   if (!semi_space_init(heap_semi_space(*heap), *heap))
     return 0;
   struct gc_background_thread *thread = NULL;
-  if (!large_object_space_init(heap_large_object_space(*heap), *heap, thread))
+  if (!large_object_space_init(heap_large_object_space(*heap), *heap,
+                               (options->common.maximum_heap_size
+                                ? options->common.maximum_heap_size
+                                : options->common.heap_size),
+                               thread))
     return 0;
   
   // Ignore stack base, as we are precise.

@@ -44,5 +44,8 @@ GC_INTERNAL void gc_platform_release_memory(void *base, size_t size);
 
 GC_INTERNAL int gc_platform_populate_memory(void *addr, size_t size);
 GC_INTERNAL int gc_platform_discard_memory(void *addr, size_t size);
+// Return memory acquired from a reservation, which keeps its address
+// space.
+GC_INTERNAL int gc_platform_decommit_memory(void *addr, size_t size);
 
 #endif // GC_PLATFORM_H
