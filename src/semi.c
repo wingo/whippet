@@ -8,6 +8,8 @@
 #define GC_IMPL 1
 #include "gc-internal.h"
 
+#include "gc-align.h"
+
 #include "gc-platform.h"
 #include "gc-tracepoint.h"
 #include "heap-sizer.h"
@@ -110,9 +112,6 @@ size_t gc_small_object_slab_size(struct gc_heap *heap) {
   GC_CRASH();
 }
 
-static uintptr_t align_up(uintptr_t addr, size_t align) {
-  return (addr + align - 1) & ~(align-1);
-}
 static size_t min_size(size_t a, size_t b) { return a < b ? a : b; }
 static size_t max_size(size_t a, size_t b) { return a < b ? b : a; }
 
