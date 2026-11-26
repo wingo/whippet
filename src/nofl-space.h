@@ -669,10 +669,9 @@ nofl_allocator_release_full_evacuation_target(struct nofl_allocator *alloc,
   struct nofl_block_ref block = alloc->block;
   GC_ASSERT(alloc->alloc > block.addr);
   GC_ASSERT(alloc->sweep == block.addr + NOFL_BLOCK_SIZE);
-  // FIXME: Check how this affects statistics.
-  gc_atomic_fetch_add(&space->old_generation_granules,
-                      NOFL_GRANULES_PER_BLOCK);
   size_t tail = nofl_allocator_summarize_evacuation_target(alloc);
+  gc_atomic_fetch_add(&space->old_generation_granules,
+                      NOFL_GRANULES_PER_BLOCK - tail);
   block.summary->holes_with_fragmentation = tail ? 1 : 0;
   block.summary->fragmentation_granules = tail;
   nofl_block_list_push(&space->old, block);
