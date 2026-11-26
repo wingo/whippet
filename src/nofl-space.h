@@ -668,7 +668,7 @@ nofl_allocator_release_full_evacuation_target(struct nofl_allocator *alloc,
   if (hole_size) {
     hole_size >>= NOFL_GRANULE_SIZE_LOG_2;
     block.summary->holes_with_fragmentation = 1;
-    block.summary->fragmentation_granules = hole_size / NOFL_GRANULE_SIZE;
+    block.summary->fragmentation_granules = hole_size;
   } else {
     GC_ASSERT_EQ(block.summary->fragmentation_granules, 0);
     GC_ASSERT_EQ(block.summary->holes_with_fragmentation, 0);
