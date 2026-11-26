@@ -114,7 +114,6 @@ libwhippet_la_SOURCES = \
   %D%/src/shared-worklist.h \
   %D%/src/simple-worklist.h \
   %D%/src/spin.h \
-  %D%/src/splay-tree.h \
   %D%/src/swar.h \
   %D%/src/tracer.h
 

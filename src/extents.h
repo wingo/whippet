@@ -86,32 +86,4 @@ extents_adjoin(struct extents *extents, void *lo_addr, size_t size) {
   return extents_insert(extents, i, range);
 }
   
-static inline struct extents*
-extents_clear(struct extents *extents) {
-  extents->size = 0;
-  return extents;
-}
-
-static inline struct extents*
-extents_prepare(struct extents *extents, size_t size)
-{
-  if (size <= extents->size)
-    return extents_clear(extents);
-
-  size_t capacity = extents->size * 2;
-  if (capacity < size)
-    capacity = size;
-  free(extents);
-  return extents_allocate(capacity);
-}
-
-static inline void
-extents_append(struct extents *extents, void *lo_addr, size_t size) {
-  size_t idx = extents->size++;
-  GC_ASSERT(extents->size <= extents->capacity);
-  struct extent_range range = { (uintptr_t)lo_addr, (uintptr_t)lo_addr + size };
-  GC_ASSERT(idx == 0 || extents->ranges[idx - 1].hi_addr <= range.lo_addr);
-  extents->ranges[idx] = range;
-}
-
 #endif // EXTENTS_H
