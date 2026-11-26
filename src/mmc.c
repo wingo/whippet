@@ -39,6 +39,7 @@ struct gc_heap {
   struct gc_extern_space *extern_space;
   struct gc_field_set remembered_set;
   size_t large_object_pages;
+  uint64_t large_object_requests; // atomically
   pthread_mutex_t lock;
   pthread_cond_t collector_cond;
   pthread_cond_t mutator_cond;
@@ -1074,12 +1075,25 @@ allocate_large(struct gc_mutator *mut, size_t size,
 
   size_t npages = large_object_space_npages(lospace, size);
 
-  nofl_space_request_release_memory(nofl_space,
-                                    npages << lospace->page_size_log2);
+  size_t bytes = npages << lospace->page_size_log2;
+  nofl_space_request_release_memory(nofl_space, bytes);
+  gc_atomic_fetch_add(&heap->large_object_requests, 1);
 
-  while (nofl_space_shrink(nofl_space, 0)) {
-    if (!trigger_collection(mut, GC_COLLECTION_COMPACTING, size))
+  // A collection can count as progress without releasing any memory, so
+  // also give up when one releases nothing, unless other mutators have
+  // asked for more meanwhile.
+  size_t pending = nofl_space_shrink(nofl_space, 0);
+  while (pending) {
+    uint64_t requests = gc_atomic_load(&heap->large_object_requests);
+    size_t still_pending = pending;
+    if (trigger_collection(mut, GC_COLLECTION_COMPACTING, size))
+      still_pending = nofl_space_shrink(nofl_space, 0);
+    if (still_pending >= pending
+        && requests == gc_atomic_load(&heap->large_object_requests)) {
+      nofl_space_maybe_reacquire_memory(nofl_space, bytes);
       return heap->allocation_failure(heap, size);
+    }
+    pending = still_pending;
   }
   gc_atomic_fetch_add(&heap->large_object_pages, npages);
 
