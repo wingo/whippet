@@ -14,7 +14,6 @@
 
 #include "assert.h"
 #include "debug.h"
-#include "extents.h"
 #include "gc-align.h"
 #include "gc-atomics.h"
 #include "gc-attrs.h"
@@ -157,7 +156,6 @@ struct nofl_space {
   uint8_t current_mark;
   uint8_t survivor_mark;
   uint8_t evacuating;
-  struct extents *extents;
   uint8_t last_collection_was_minor;
   uint8_t heap_has_ambiguous_edges;
   struct nofl_block_stack empty;
@@ -176,6 +174,9 @@ struct nofl_space {
   ssize_t pending_unavailable_bytes; // atomically
   struct nofl_slab **slabs;
   size_t nslabs;
+  // Only one of `reservation` and `slab_map` will be set.
+  struct gc_reservation reservation;
+  uint8_t *slab_map;
   uintptr_t old_generation_granules; // atomically
   uintptr_t survivor_granules_at_last_collection; // atomically
   uintptr_t allocated_granules_since_last_collection; // atomically
@@ -1110,7 +1111,31 @@ nofl_space_set_heap_has_ambiguous_edges (struct nofl_space *space)
 
 static inline int
 nofl_space_contains_address(struct nofl_space *space, uintptr_t addr) {
-  return extents_contain_addr(space->extents, addr) != 0;
+  if (gc_contiguous_small_object_reservation()) {
+    return addr - space->reservation.base < space->reservation.size;
+  } else {
+    uintptr_t slab = addr / NOFL_SLAB_SIZE;
+    const uint8_t *map = space->slab_map;
+    return (gc_atomic_load_relaxed(&map[slab / 8]) >> (slab % 8)) & 1;
+  }
+}
+
+static uintptr_t
+nofl_space_low_address(struct nofl_space *space) {
+  GC_ASSERT(gc_contiguous_small_object_reservation());
+  return space->reservation.base;
+}
+
+static uintptr_t
+nofl_space_high_address(struct nofl_space *space) {
+  GC_ASSERT(gc_contiguous_small_object_reservation());
+  return space->reservation.base + space->reservation.size;
+}
+
+static const uint8_t*
+nofl_space_slab_map(struct nofl_space *space) {
+  GC_ASSERT(!gc_contiguous_small_object_reservation());
+  return space->slab_map;
 }
 
 static inline int
@@ -1891,6 +1916,11 @@ nofl_space_resolve_conservative_ref_with_metadata(struct nofl_space *space,
     addr -= displacement;
   }
 
+  // Addr inside reservation, but not inside an allocated slab?  Not an object.
+  if (gc_contiguous_small_object_reservation()
+      && (addr - space->reservation.base) / NOFL_SLAB_SIZE >= space->nslabs)
+    return not_an_object;
+
   // Addr in meta block?  Not an object.
   if ((addr & (NOFL_SLAB_SIZE - 1)) < NOFL_META_BLOCKS_PER_SLAB * NOFL_BLOCK_SIZE)
     return not_an_object;
@@ -1990,8 +2020,45 @@ nofl_space_object_trace_plan(struct nofl_space *space, struct gc_ref ref) {
   }
 }
 
+static int
+nofl_space_reserve_contiguous(struct nofl_space *space, size_t initial_slabs,
+                              size_t maximum_size) {
+  size_t initial_size = initial_slabs * NOFL_SLAB_SIZE;
+  maximum_size = align_up(maximum_size, NOFL_SLAB_SIZE);
+  if (maximum_size && maximum_size < initial_size)
+    return 0;
+  size_t size = maximum_size;
+  if (!size) {
+    // By default, try to reserve 256 GB of virtual address space.  We only use
+    // contiguous reservations on 64-bit systems.
+    size = ((uint64_t) 256) << 30;
+  }
+
+  while (1) {
+    struct gc_reservation reservation =
+      gc_platform_reserve_memory(size, NOFL_SLAB_SIZE);
+    if (reservation.base) {
+      space->reservation = reservation;
+      return 1;
+    }
+    if (maximum_size || size == initial_size)
+      return 0;
+    size = align_up(size / 2, NOFL_SLAB_SIZE);
+    if (size < initial_size)
+      size = initial_size;
+  }
+}
+
 static struct nofl_slab*
-nofl_allocate_slabs(size_t nslabs) {
+nofl_allocate_slabs(struct nofl_space *space, size_t nslabs) {
+  if (gc_contiguous_small_object_reservation()) {
+    size_t offset = space->nslabs * NOFL_SLAB_SIZE;
+    size_t size = nslabs * NOFL_SLAB_SIZE;
+    if (size > space->reservation.size - offset)
+      return NULL;
+    return gc_platform_acquire_memory_from_reservation(space->reservation,
+                                                       offset, size);
+  }
   return gc_platform_acquire_memory(nslabs * NOFL_SLAB_SIZE, NOFL_SLAB_SIZE);
 }
 
@@ -2000,13 +2067,17 @@ nofl_space_add_slabs(struct nofl_space *space, struct nofl_slab *slabs,
                      size_t nslabs) {
   size_t old_size = space->nslabs * sizeof(struct nofl_slab*);
   size_t additional_size = nslabs * sizeof(struct nofl_slab*);
-  space->extents = extents_adjoin(space->extents, slabs,
-                                  nslabs * sizeof(struct nofl_slab));
   space->slabs = realloc(space->slabs, old_size + additional_size);
   if (!space->slabs)
     GC_CRASH();
-  while (nslabs--)
+  while (nslabs--) {
+    if (!gc_contiguous_small_object_reservation()) {
+      uintptr_t slab = (uintptr_t) slabs / NOFL_SLAB_SIZE;
+      gc_atomic(fetch_or, &space->slab_map[slab / 8], 1 << (slab % 8),
+                __ATOMIC_RELEASE);
+    }
     space->slabs[space->nslabs++] = slabs++;
+  }
 }
 
 static size_t
@@ -2052,17 +2123,32 @@ nofl_space_shrink(struct nofl_space *space, size_t bytes) {
   return pending <= 0 ? 0 : pending;
 }
       
-static void
+// Grow the space by BYTES, and return how much it grew: less than BYTES
+// if it could not acquire the slabs it needed.
+static size_t
 nofl_space_expand(struct nofl_space *space, size_t bytes) {
+  // This is an external interface to an embedding collector that possibly
+  // reconfigures the space.  Such reconfiguration calls need to be serialized
+  // by the collector, using a lock if necessary.
   double overhead = ((double)NOFL_META_BLOCKS_PER_SLAB) / NOFL_BLOCKS_PER_SLAB;
-  ssize_t to_acquire = -nofl_space_maybe_reacquire_memory(space, bytes);
-  if (to_acquire < NOFL_BLOCK_SIZE) return;
-  to_acquire *= (1 + overhead);
+  ssize_t shortfall = -nofl_space_maybe_reacquire_memory(space, bytes);
+  if (shortfall < NOFL_BLOCK_SIZE)
+    return bytes;
+  ssize_t to_acquire = shortfall * (1 + overhead);
   size_t reserved = align_up(to_acquire, NOFL_SLAB_SIZE);
   size_t nslabs = reserved / NOFL_SLAB_SIZE;
-  struct nofl_slab *slabs = nofl_allocate_slabs(nslabs);
+  struct nofl_slab *slabs = nofl_allocate_slabs(space, nslabs);
+  if (!slabs) {
+    // Give up the part of the growth that blocks already in the space
+    // could not cover, so that no later reacquisition makes it up.
+    size_t unmet = (size_t)shortfall < bytes ? (size_t)shortfall : bytes;
+    gc_atomic_fetch_add(&space->pending_unavailable_bytes, unmet);
+    return bytes - unmet;
+  }
   nofl_space_add_slabs(space, slabs, nslabs);
 
+  // Space reconfiguration calls are serialized, but mutators may be running.
+  // Atomically update the block lists.
   struct gc_lock lock = nofl_space_lock(space);
   for (size_t slab = 0; slab < nslabs; slab++) {
     for (size_t idx = 0; idx < NOFL_NONMETA_BLOCKS_PER_SLAB; idx++) {
@@ -2074,6 +2160,7 @@ nofl_space_expand(struct nofl_space *space, size_t bytes) {
   }
   gc_lock_release(&lock);
   nofl_space_maybe_reacquire_memory(space, 0);
+  return bytes;
 }
 
 static void
@@ -2117,18 +2204,31 @@ nofl_space_page_out_blocks(void *data) {
 }
 
 static int
-nofl_space_init(struct nofl_space *space, size_t size, int atomic,
-                double promotion_threshold,
+nofl_space_init(struct nofl_space *space, size_t size, size_t maximum_size,
+                int atomic, double promotion_threshold,
                 struct gc_background_thread *thread) {
   size = align_up(size, NOFL_BLOCK_SIZE);
   size_t reserved = align_up(size, NOFL_SLAB_SIZE);
   size_t nslabs = reserved / NOFL_SLAB_SIZE;
-  struct nofl_slab *slabs = nofl_allocate_slabs(nslabs);
+
+  if (gc_contiguous_small_object_reservation()) {
+    if (!nofl_space_reserve_contiguous(space, nslabs, maximum_size))
+      return 0;
+  } else {
+    GC_ASSERT(sizeof(void*) == 4);
+    uint64_t max_nslabs = (((uint64_t) 1) << 32) / NOFL_SLAB_SIZE;
+    size_t map_bytes = max_nslabs / 8;
+    space->slab_map = malloc(map_bytes);
+    if (!space->slab_map)
+      return 0;
+    memset(space->slab_map, 0, map_bytes);
+  }
+
+  struct nofl_slab *slabs = nofl_allocate_slabs(space, nslabs);
   if (!slabs)
     return 0;
 
   space->current_mark = space->survivor_mark = NOFL_METADATA_BYTE_MARK_0;
-  space->extents = extents_allocate(10);
   space->heap_has_ambiguous_edges = GC_CONSERVATIVE_TRACE;
   nofl_space_add_slabs(space, slabs, nslabs);
   pthread_mutex_init(&space->lock, NULL);

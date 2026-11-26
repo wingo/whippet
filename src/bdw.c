@@ -101,6 +101,18 @@ uintptr_t gc_small_object_nursery_low_address(struct gc_heap *heap) {
 uintptr_t gc_small_object_nursery_high_address(struct gc_heap *heap) {
   GC_CRASH();
 }
+uintptr_t gc_small_object_reservation_low_address(struct gc_heap *heap) {
+  GC_CRASH();
+}
+uintptr_t gc_small_object_reservation_high_address(struct gc_heap *heap) {
+  GC_CRASH();
+}
+const uint8_t* gc_small_object_slab_map(struct gc_heap *heap) {
+  GC_CRASH();
+}
+size_t gc_small_object_slab_size(struct gc_heap *heap) {
+  GC_CRASH();
+}
 
 // The values of these must match the internal POINTERLESS and NORMAL
 // definitions in libgc, for which unfortunately there are no external

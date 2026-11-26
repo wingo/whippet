@@ -139,10 +139,8 @@ struct gc_reservation gc_platform_reserve_memory(size_t size,
   size_t extent = size + alignment;
   void *mem = mmap(NULL, extent, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
 
-  if (mem == MAP_FAILED) {
-    perror("failed to reserve address space");
-    GC_CRASH();
-  }
+  if (mem == MAP_FAILED)
+    return (struct gc_reservation){0, 0};
 
   uintptr_t base = (uintptr_t) mem;
   uintptr_t end = base + extent;
@@ -196,6 +194,10 @@ gc_platform_acquire_memory(size_t size, size_t alignment) {
 
   struct gc_reservation reservation =
     gc_platform_reserve_memory(size, alignment);
+  if (!reservation.base) {
+    perror("failed to reserve address space");
+    GC_CRASH();
+  }
   return gc_platform_acquire_memory_from_reservation(reservation, 0, size);
 }
 

@@ -39,6 +39,10 @@ static inline uint8_t gc_allocator_alloc_table_end_pattern(void) {
   GC_CRASH();
 }
 
+static inline int gc_contiguous_small_object_reservation(void) {
+  return 1;
+}
+
 static inline enum gc_old_generation_check_kind gc_old_generation_check_kind(size_t size) {
   if (!GC_GENERATIONAL)
     return GC_OLD_GENERATION_CHECK_NONE;
@@ -46,10 +50,12 @@ static inline enum gc_old_generation_check_kind gc_old_generation_check_kind(siz
     return GC_OLD_GENERATION_CHECK_SMALL_OBJECT_NURSERY;
   return GC_OLD_GENERATION_CHECK_SLOW;
 }
-static inline uint8_t gc_old_generation_check_alloc_table_tag_mask(void) {
+static inline uint8_t
+gc_old_generation_check_small_object_alloc_table_tag_mask(void) {
   GC_CRASH();
 }
-static inline uint8_t gc_old_generation_check_alloc_table_young_tag(void) {
+static inline uint8_t
+gc_old_generation_check_small_object_alloc_table_young_tag(void) {
   GC_CRASH();
 }
 

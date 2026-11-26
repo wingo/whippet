@@ -124,6 +124,18 @@ uintptr_t gc_small_object_nursery_low_address(struct gc_heap *heap) {
 uintptr_t gc_small_object_nursery_high_address(struct gc_heap *heap) {
   GC_CRASH();
 }
+uintptr_t gc_small_object_reservation_low_address(struct gc_heap *heap) {
+  return nofl_space_low_address(heap_nofl_space(heap));
+}
+uintptr_t gc_small_object_reservation_high_address(struct gc_heap *heap) {
+  return nofl_space_high_address(heap_nofl_space(heap));
+}
+const uint8_t* gc_small_object_slab_map(struct gc_heap *heap) {
+  return nofl_space_slab_map(heap_nofl_space(heap));
+}
+size_t gc_small_object_slab_size(struct gc_heap *heap) {
+  return NOFL_SLAB_SIZE;
+}
 
 static void
 gc_trace_worker_call_with_data(void (*f)(struct gc_tracer *tracer,
@@ -560,8 +572,12 @@ resize_heap(struct gc_heap *heap, size_t new_size) {
     nofl_space_shrink(heap_nofl_space(heap), heap->size - new_size);
   else
     {
+      size_t grown = nofl_space_expand(heap_nofl_space(heap),
+                                       new_size - heap->size);
+      if (!grown)
+        return;
       heap->count_at_last_growth = heap->count;
-      nofl_space_expand(heap_nofl_space(heap), new_size - heap->size);
+      new_size = heap->size + grown;
     }
 
   heap->size = new_size;
@@ -962,8 +978,9 @@ maybe_grow_heap_instead_of_collecting(struct gc_heap *heap,
       // Only grow if target heap size is greater than current heap size.
       if (target_size > heap->size) {
         target_size = align_up(target_size, NOFL_BLOCK_SIZE);
+        size_t old_size = heap->size;
         resize_heap(heap, target_size);
-        did_grow = 1;
+        did_grow = heap->size > old_size;
       }
     }
     pthread_mutex_unlock(&heap->lock);
@@ -1384,6 +1401,7 @@ gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
 
   struct nofl_space *space = heap_nofl_space(*heap);
   if (!nofl_space_init(space, (*heap)->size,
+                       options->common.maximum_heap_size,
                        options->common.parallelism != 1,
                        (*heap)->fragmentation_low_threshold,
                        (*heap)->background_thread)) {

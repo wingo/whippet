@@ -32,9 +32,6 @@ GC_API_ uint64_t gc_allocation_counter(struct gc_heap *heap);
 
 GC_API_ struct gc_heap* gc_mutator_heap(struct gc_mutator *mut);
 
-GC_API_ uintptr_t gc_small_object_nursery_low_address(struct gc_heap *heap);
-GC_API_ uintptr_t gc_small_object_nursery_high_address(struct gc_heap *heap);
-
 struct gc_mutator_roots;
 GC_API_ void gc_mutator_set_roots(struct gc_mutator *mut,
                                   struct gc_mutator_roots *roots);
