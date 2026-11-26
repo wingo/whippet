@@ -1,4 +1,4 @@
-TESTS = quads mt-gcbench ephemerons finalizers
+TESTS = quads mt-gcbench ephemerons finalizers lospace
 COLLECTORS = \
 	bdw \
 	semi \
