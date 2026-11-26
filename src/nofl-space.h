@@ -652,6 +652,16 @@ nofl_allocator_release_full_block(struct nofl_allocator *alloc,
   nofl_allocator_reset(alloc);
 }
 
+// An evacuation target holds evacuated objects, except for the tail
+// that remains; only the tail is a hole.  Return its size in granules.
+static size_t
+nofl_allocator_summarize_evacuation_target(struct nofl_allocator *alloc) {
+  size_t granules = (alloc->sweep - alloc->alloc) >> NOFL_GRANULE_SIZE_LOG_2;
+  alloc->block.summary->hole_count = granules ? 1 : 0;
+  alloc->block.summary->hole_granules = granules;
+  return granules;
+}
+
 static void
 nofl_allocator_release_full_evacuation_target(struct nofl_allocator *alloc,
                                               struct nofl_space *space) {
@@ -659,20 +669,12 @@ nofl_allocator_release_full_evacuation_target(struct nofl_allocator *alloc,
   struct nofl_block_ref block = alloc->block;
   GC_ASSERT(alloc->alloc > block.addr);
   GC_ASSERT(alloc->sweep == block.addr + NOFL_BLOCK_SIZE);
-  size_t hole_size = alloc->sweep - alloc->alloc;
   // FIXME: Check how this affects statistics.
-  GC_ASSERT_EQ(block.summary->hole_count, 1);
-  GC_ASSERT_EQ(block.summary->hole_granules, NOFL_GRANULES_PER_BLOCK);
   gc_atomic_fetch_add(&space->old_generation_granules,
                       NOFL_GRANULES_PER_BLOCK);
-  if (hole_size) {
-    hole_size >>= NOFL_GRANULE_SIZE_LOG_2;
-    block.summary->holes_with_fragmentation = 1;
-    block.summary->fragmentation_granules = hole_size;
-  } else {
-    GC_ASSERT_EQ(block.summary->fragmentation_granules, 0);
-    GC_ASSERT_EQ(block.summary->holes_with_fragmentation, 0);
-  }
+  size_t tail = nofl_allocator_summarize_evacuation_target(alloc);
+  block.summary->holes_with_fragmentation = tail ? 1 : 0;
+  block.summary->fragmentation_granules = tail;
   nofl_block_list_push(&space->old, block);
   nofl_allocator_reset(alloc);
 }
@@ -689,6 +691,8 @@ nofl_allocator_release_partly_full_block(struct nofl_allocator *alloc,
   size_t hole_size = alloc->sweep - alloc->alloc;
   GC_ASSERT(hole_size);
   block.summary->fragmentation_granules = hole_size / NOFL_GRANULE_SIZE;
+  if (space->evacuating)
+    nofl_allocator_summarize_evacuation_target(alloc);
   struct gc_lock lock = nofl_space_lock(space);
   nofl_block_stack_push(&space->partly_full, block, &lock);
   gc_lock_release(&lock);
