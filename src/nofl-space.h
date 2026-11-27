@@ -860,6 +860,14 @@ nofl_allocator_acquire_block_to_sweep(struct nofl_allocator *alloc,
   struct nofl_block_ref block = nofl_block_list_pop(&space->to_sweep);
   if (nofl_block_is_null(block))
     return 0;
+  // This block was marked in the last GC and needs sweeping.
+  // As we sweep we'll want to record how many bytes were live
+  // at the last collection.  As we allocate we'll record how
+  // many granules were wasted because of fragmentation.
+  block.summary->hole_count = 0;
+  block.summary->hole_granules = 0;
+  block.summary->holes_with_fragmentation = 0;
+  block.summary->fragmentation_granules = 0;
   alloc->block = block;
   alloc->alloc = alloc->sweep = block.addr;
   return 1;
@@ -915,14 +923,6 @@ nofl_allocator_next_hole(struct nofl_allocator *alloc,
          blocks_swept < blocks_to_sweep
            && nofl_allocator_acquire_block_to_sweep(alloc, space);
          blocks_swept++) {
-      // This block was marked in the last GC and needs sweeping.
-      // As we sweep we'll want to record how many bytes were live
-      // at the last collection.  As we allocate we'll record how
-      // many granules were wasted because of fragmentation.
-      alloc->block.summary->hole_count = 0;
-      alloc->block.summary->hole_granules = 0;
-      alloc->block.summary->holes_with_fragmentation = 0;
-      alloc->block.summary->fragmentation_granules = 0;
       size_t granules =
         nofl_allocator_next_hole_in_block_of_size(alloc, space, min_granules);
       if (granules)
@@ -1027,11 +1027,15 @@ nofl_evacuation_allocate(struct nofl_allocator* alloc, struct nofl_space *space,
 }
 
 // Another thread is triggering GC.  Before we stop, finish clearing the
-// dead mark bytes for the mutator's block, and release the block.
+// dead mark bytes for the mutator's block and for blocks no one has swept
+// yet, and release them.  Partly full and empty blocks need no sweeping;
+// taking them would count them as allocated.
 static void
 nofl_finish_sweeping(struct nofl_allocator *alloc,
                      struct nofl_space *space) {
-  while (nofl_allocator_next_hole(alloc, space, 0)) {}
+  do {
+    while (nofl_allocator_next_hole_in_block_of_size(alloc, space, 0)) {}
+  } while (nofl_allocator_acquire_block_to_sweep(alloc, space));
 }
 
 struct gc_trace_worker;
